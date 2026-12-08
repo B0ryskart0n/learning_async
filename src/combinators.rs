@@ -81,6 +81,7 @@ pub fn or<F1: Future, F2: Future>(
     }
 }
 // TODO Could be leveraged to not have Pinned Boxed Futures, but rather the Futures be part of the struct.
+/// Biased towards F1
 struct Or<F1: Future, F2: Future> {
     f1: Pin<Box<F1>>,
     f2: Pin<Box<F2>>,
@@ -89,8 +90,6 @@ struct Or<F1: Future, F2: Future> {
 impl<F1: Future, F2: Future> Future for Or<F1, F2> {
     type Output = Either<F1::Output, F2::Output>;
 
-    // TODO Fuse (nothing prevents from calling poll after returning Ready, which can panic)
-    // Biased towards F1
     fn poll(self: Pin<&mut Self>, cx: &mut Context) -> Poll<Self::Output> {
         // Prevent the executor from polling the underlying futures again, which could panic.
         if self.already_returned {
