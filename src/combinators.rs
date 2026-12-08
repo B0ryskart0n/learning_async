@@ -120,6 +120,26 @@ impl<F1: Future, F2: Future> Future for Or<F1, F2> {
     }
 }
 
+struct ExperimentalWrapper<F> {
+    inner: F,
+}
+impl<F> ExperimentalWrapper<F> {
+    fn pinned_inner(self: Pin<&mut Self>) -> Pin<&mut F> {
+        // SAFETY: Trivial access to the inner *structurally pinned* field.
+        // If the outer doesn't move, the inner won't.
+        unsafe { self.map_unchecked_mut(|w| &mut w.inner) }
+    }
+}
+impl<F: Future> Future for ExperimentalWrapper<F> {
+    type Output = F::Output;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let pinned_inner: Pin<&mut F> = self.pinned_inner();
+
+        pinned_inner.poll(cx)
+    }
+}
+
 pub enum Either<A, B> {
     Left(A),
     Right(B),
