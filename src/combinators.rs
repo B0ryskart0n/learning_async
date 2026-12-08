@@ -91,7 +91,6 @@ impl<F1: Future, F2: Future> Future for Or<F1, F2> {
     type Output = Either<F1::Output, F2::Output>;
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context) -> Poll<Self::Output> {
-        // Prevent the executor from polling the underlying futures again, which could panic.
         if self.already_returned {
             return Poll::Pending;
         }
@@ -104,13 +103,20 @@ impl<F1: Future, F2: Future> Future for Or<F1, F2> {
         let pinned_a: Pin<&mut F1> = Pin::as_mut(&mut this.f1);
         let pinned_b: Pin<&mut F2> = this.f2.as_mut();
 
-        match pinned_a.poll(cx) {
+        let result = match pinned_a.poll(cx) {
             Poll::Ready(a) => Poll::Ready(Either::Left(a)),
             Poll::Pending => match pinned_b.poll(cx) {
                 Poll::Ready(b) => Poll::Ready(Either::Right(b)),
                 Poll::Pending => Poll::Pending,
             },
-        }
+        };
+
+        // Prevent the executor from polling the underlying futures again, which could panic.
+        if matches!(result, Poll::Ready(_)) {
+            this.already_returned = true;
+        };
+
+        return result;
     }
 }
 
