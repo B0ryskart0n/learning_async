@@ -121,6 +121,7 @@ impl<F1: Future, F2: Future> Future for Or<F1, F2> {
 }
 
 struct ExperimentalWrapper<F> {
+    n_polls: u32,
     inner: F,
 }
 impl<F> ExperimentalWrapper<F> {
@@ -129,12 +130,18 @@ impl<F> ExperimentalWrapper<F> {
         // If the outer doesn't move, the inner won't.
         unsafe { self.map_unchecked_mut(|w| &mut w.inner) }
     }
+    fn mut_n_polls(self: Pin<&mut Self>) -> &mut u32 {
+        // SAFETY: *self is not moved and we only hand out the reference
+        // to a field that is NOT structurally pinned.
+        unsafe { &mut self.get_unchecked_mut().n_polls }
+    }
 }
 impl<F: Future> Future for ExperimentalWrapper<F> {
     type Output = F::Output;
 
-    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        let pinned_inner: Pin<&mut F> = self.pinned_inner();
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        *self.as_mut().mut_n_polls() += 1;
+        let pinned_inner: Pin<&mut F> = self.as_mut().pinned_inner();
 
         pinned_inner.poll(cx)
     }
