@@ -75,37 +75,42 @@ pub fn or<F1: Future, F2: Future>(
     f2: F2,
 ) -> impl Future<Output = Either<F1::Output, F2::Output>> {
     Or {
-        f1: Box::pin(f1),
-        f2: Box::pin(f2),
+        f1: f1,
+        f2: f2,
         already_returned: false,
     }
 }
-// TODO Could be leveraged to not have Pinned Boxed Futures, but rather the Futures be part of the struct.
 /// Biased towards F1
 struct Or<F1: Future, F2: Future> {
-    f1: Pin<Box<F1>>,
-    f2: Pin<Box<F2>>,
+    f1: F1,
+    f2: F2,
     already_returned: bool,
+}
+impl<F1: Future, F2: Future> Or<F1, F2> {
+    fn pinned_f1(self: Pin<&mut Self>) -> Pin<&mut F1> {
+        // SAFETY: Trivial access to the inner *structurally pinned* field.
+        unsafe { self.map_unchecked_mut(|or| &mut or.f1) }
+    }
+    fn pinned_f2(self: Pin<&mut Self>) -> Pin<&mut F2> {
+        // SAFETY: Trivial access to the inner *structurally pinned* field.
+        unsafe { self.map_unchecked_mut(|or| &mut or.f2) }
+    }
+    fn mut_already_returned(self: Pin<&mut Self>) -> &mut bool {
+        // SAFETY: Handing out the reference to a field that is NOT structurally pinned.
+        unsafe { &mut self.get_unchecked_mut().already_returned }
+    }
 }
 impl<F1: Future, F2: Future> Future for Or<F1, F2> {
     type Output = Either<F1::Output, F2::Output>;
 
-    fn poll(self: Pin<&mut Self>, cx: &mut Context) -> Poll<Self::Output> {
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context) -> Poll<Self::Output> {
         if self.already_returned {
             return Poll::Pending;
         }
 
-        // Moving out of the Pin is possible because Self is Unpin.
-        // Otherwise moving out of the Pin violates the invariant of not moving.
-        let this: &mut Self = self.get_mut();
-
-        // Both statements are identical, the latter is desugared to the former with autoref
-        let pinned_a: Pin<&mut F1> = Pin::as_mut(&mut this.f1);
-        let pinned_b: Pin<&mut F2> = this.f2.as_mut();
-
-        let result = match pinned_a.poll(cx) {
+        let result = match self.as_mut().pinned_f1().poll(cx) {
             Poll::Ready(a) => Poll::Ready(Either::Left(a)),
-            Poll::Pending => match pinned_b.poll(cx) {
+            Poll::Pending => match self.as_mut().pinned_f2().poll(cx) {
                 Poll::Ready(b) => Poll::Ready(Either::Right(b)),
                 Poll::Pending => Poll::Pending,
             },
@@ -113,37 +118,10 @@ impl<F1: Future, F2: Future> Future for Or<F1, F2> {
 
         // Prevent the executor from polling the underlying futures again, which could panic.
         if matches!(result, Poll::Ready(_)) {
-            this.already_returned = true;
+            *self.mut_already_returned() = true;
         };
 
         return result;
-    }
-}
-
-struct ExperimentalWrapper<F> {
-    n_polls: u32,
-    inner: F,
-}
-impl<F> ExperimentalWrapper<F> {
-    fn pinned_inner(self: Pin<&mut Self>) -> Pin<&mut F> {
-        // SAFETY: Trivial access to the inner *structurally pinned* field.
-        // If the outer doesn't move, the inner won't.
-        unsafe { self.map_unchecked_mut(|w| &mut w.inner) }
-    }
-    fn mut_n_polls(self: Pin<&mut Self>) -> &mut u32 {
-        // SAFETY: *self is not moved and we only hand out the reference
-        // to a field that is NOT structurally pinned.
-        unsafe { &mut self.get_unchecked_mut().n_polls }
-    }
-}
-impl<F: Future> Future for ExperimentalWrapper<F> {
-    type Output = F::Output;
-
-    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        *self.as_mut().mut_n_polls() += 1;
-        let pinned_inner: Pin<&mut F> = self.as_mut().pinned_inner();
-
-        pinned_inner.poll(cx)
     }
 }
 
