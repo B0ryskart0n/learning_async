@@ -3,66 +3,75 @@ use std::{
     task::{Context, Poll},
 };
 
-// TODO `Output`s being `Unpin` should not be a critical limitation, but still it's a limitation that should be fixed.
-pub fn and<F1, F2>(f1: F1, f2: F2) -> impl Future<Output = Both<F1::Output, F2::Output>>
-where
-    F1: Future,
-    F2: Future,
-    F1::Output: Unpin,
-    F2::Output: Unpin,
-{
+pub fn and<F1: Future, F2: Future>(
+    f1: F1,
+    f2: F2,
+) -> impl Future<Output = Both<F1::Output, F2::Output>> {
     And {
-        f1: Box::pin(f1),
+        f1: f1,
         f1_return: None,
-        f2: Box::pin(f2),
+        f2: f2,
         f2_return: None,
         already_returned: false,
     }
 }
 struct And<F1: Future, F2: Future> {
-    f1: Pin<Box<F1>>,
+    f1: F1,
     f1_return: Option<F1::Output>,
-    f2: Pin<Box<F2>>,
+    f2: F2,
     f2_return: Option<F2::Output>,
     already_returned: bool,
 }
-impl<F1: Future, F2: Future> Future for And<F1, F2>
-where
-    F1::Output: Unpin,
-    F2::Output: Unpin,
-{
+impl<F1: Future, F2: Future> And<F1, F2> {
+    fn f1(self: Pin<&mut Self>) -> Pin<&mut F1> {
+        // SAFETY: Inner *structurally pinned* future.
+        unsafe { self.map_unchecked_mut(|f| &mut f.f1) }
+    }
+    fn f2(self: Pin<&mut Self>) -> Pin<&mut F2> {
+        // SAFETY: Inner *structurally pinned* future.
+        unsafe { self.map_unchecked_mut(|f| &mut f.f2) }
+    }
+    fn f1_return(self: Pin<&mut Self>) -> &mut Option<F1::Output> {
+        // SAFETY: NOT a structurally pinned field.
+        unsafe { &mut self.get_unchecked_mut().f1_return }
+    }
+    fn f2_return(self: Pin<&mut Self>) -> &mut Option<F2::Output> {
+        // SAFETY: NOT a structurally pinned field.
+        unsafe { &mut self.get_unchecked_mut().f2_return }
+    }
+    fn already_returned(self: Pin<&mut Self>) -> &mut bool {
+        // SAFETY: NOT a structurally pinned field.
+        unsafe { &mut self.get_unchecked_mut().already_returned }
+    }
+}
+impl<F1: Future, F2: Future> Future for And<F1, F2> {
     type Output = Both<F1::Output, F2::Output>;
 
-    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         // Prevent the executor from polling the underlying futures again, which could panic.
         if self.already_returned {
             return Poll::Pending;
         }
 
-        // Relies on fields being `Unpin`, which is true if `F1::Output` is `Unpin`.
-        let this = self.get_mut();
-
-        if this.f1_return.is_none() {
-            let pinned_f1 = Pin::as_mut(&mut this.f1);
-            if let Poll::Ready(a) = pinned_f1.poll(cx) {
-                this.f1_return = Some(a);
+        if self.f1_return.is_none() {
+            if let Poll::Ready(a) = self.as_mut().f1().poll(cx) {
+                *self.as_mut().f1_return() = Some(a);
             }
         }
 
-        if this.f2_return.is_none() {
-            let pinned_f2 = Pin::as_mut(&mut this.f2);
-            if let Poll::Ready(b) = pinned_f2.poll(cx) {
-                this.f2_return = Some(b);
+        if self.f2_return.is_none() {
+            if let Poll::Ready(b) = self.as_mut().f2().poll(cx) {
+                *self.as_mut().f2_return() = Some(b);
             }
         }
 
-        if this.f1_return.is_some() && this.f2_return.is_some() {
-            this.already_returned = true;
+        if self.f1_return.is_some() && self.f2_return.is_some() {
+            *self.as_mut().already_returned() = true;
             // It's safe to move the `Option`s out of the `And` because it's not going to be used again.
             // Unwrapping is safe because of the if condition we are in.
             Poll::Ready(Both(
-                this.f1_return.take().unwrap(),
-                this.f2_return.take().unwrap(),
+                self.as_mut().f1_return().take().unwrap(),
+                self.as_mut().f2_return().take().unwrap(),
             ))
         } else {
             Poll::Pending
