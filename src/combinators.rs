@@ -3,6 +3,7 @@ use std::{
     task::{Context, Poll},
 };
 
+/// Biased towards F1
 pub fn and<F1: Future, F2: Future>(
     f1: F1,
     f2: F2,
@@ -79,6 +80,7 @@ impl<F1: Future, F2: Future> Future for And<F1, F2> {
     }
 }
 
+/// Biased towards F1
 pub fn or<F1: Future, F2: Future>(
     f1: F1,
     f2: F2,
@@ -89,7 +91,6 @@ pub fn or<F1: Future, F2: Future>(
         already_returned: false,
     }
 }
-/// Biased towards F1
 struct Or<F1: Future, F2: Future> {
     f1: F1,
     f2: F2,
