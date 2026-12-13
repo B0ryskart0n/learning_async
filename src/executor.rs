@@ -4,7 +4,7 @@ use std::task::Poll;
 use std::task::Waker;
 
 /// Very naive waiter that loops and polls the given future.
-pub fn wait_for<F: Future>(future: F) -> F::Output {
+pub fn poll_in_loop<F: Future>(future: F) -> F::Output {
     let mut poll_counter = 0usize;
 
     let mut cx = Context::from_waker(Waker::noop());
