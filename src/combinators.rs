@@ -135,8 +135,10 @@ impl<F1: Future, F2: Future> Future for Or<F1, F2> {
     }
 }
 
+#[derive(Debug)]
 pub enum Either<A, B> {
     Left(A),
     Right(B),
 }
+#[derive(Debug)]
 pub struct Both<A, B>(A, B);

@@ -19,12 +19,12 @@ pub struct AlmostReady {
 impl Future for AlmostReady {
     type Output = String;
 
-    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         match self.ready {
             true => Poll::Ready("AlmostReady returned".to_owned()),
             false => {
                 // Next time it's going to be ready.
-                self.get_mut().ready = true;
+                self.ready = true;
                 // Call to `wake()` only after making internal progress.
                 cx.waker().wake_by_ref();
                 Poll::Pending
